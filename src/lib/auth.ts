@@ -14,12 +14,13 @@ export async function requireSuperadmin() {
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
+  const { data: profile, error } = await supabase
     .from("profiles")
     .select("is_superadmin, first_name, last_name, email")
     .eq("id", user.id)
     .maybeSingle();
 
+  if (error) console.error("Superadmin check failed:", error.message);
   if (profile?.is_superadmin !== true) {
     redirect("/not-authorized");
   }

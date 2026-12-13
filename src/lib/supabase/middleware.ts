@@ -4,8 +4,6 @@ import { NextResponse, type NextRequest } from "next/server";
 
 // Pages anyone can open: the login screen and the OAuth return route.
 const PUBLIC_PATHS = ["/login", "/auth/callback"];
-// Signed in but not a superadmin: may only see this page (and sign out).
-const NON_ADMIN_PATHS = ["/not-authorized", "/auth/sign-out"];
 
 function redirectTo(request: NextRequest, pathname: string, from?: NextResponse) {
   const url = request.nextUrl.clone();
@@ -17,9 +15,10 @@ function redirectTo(request: NextRequest, pathname: string, from?: NextResponse)
   return response;
 }
 
-// Refreshes the Supabase auth session on every request, then enforces the
-// admin login wall: signed-out users go to /login, and signed-in users who
-// aren't superadmins go to /not-authorized.
+// Refreshes the Supabase auth session on every request and sends signed-out
+// users to /login. The superadmin check lives in requireSuperadmin()
+// (src/lib/auth.ts), which every admin page and server action calls; doing it
+// here too gave a different answer than the pages and caused a redirect loop.
 export async function updateSession(request: NextRequest) {
   let supabaseResponse = NextResponse.next({ request });
 
@@ -57,20 +56,6 @@ export async function updateSession(request: NextRequest) {
 
   if (!user) {
     return redirectTo(request, "/login", supabaseResponse);
-  }
-
-  if (NON_ADMIN_PATHS.includes(pathname)) {
-    return supabaseResponse;
-  }
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("is_superadmin")
-    .eq("id", user.id)
-    .maybeSingle();
-
-  if (profile?.is_superadmin !== true) {
-    return redirectTo(request, "/not-authorized", supabaseResponse);
   }
 
   return supabaseResponse;
