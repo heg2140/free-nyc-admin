@@ -6,11 +6,14 @@ import type { ReactNode } from "react";
 export function Card({
   title,
   subtitle,
+  takeaway,
   children,
   className = "",
 }: {
   title: string;
   subtitle?: string;
+  // The chart's main finding in one plain sentence, shown above it.
+  takeaway?: string;
   children: ReactNode;
   className?: string;
 }) {
@@ -18,7 +21,10 @@ export function Card({
     <section
       className={`rounded-xl border border-black/[.08] bg-white p-4 dark:border-white/[.1] dark:bg-zinc-900 ${className}`}
     >
-      <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">{title}</h2>
+      <h2 className="text-xs font-semibold uppercase tracking-wider text-zinc-500 dark:text-zinc-400">{title}</h2>
+      {takeaway && (
+        <p className="mt-1 text-[15px] leading-snug font-semibold text-zinc-900 dark:text-zinc-50">{takeaway}</p>
+      )}
       {subtitle && (
         <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
           {subtitle}

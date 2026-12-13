@@ -8,6 +8,12 @@ export const dynamic = "force-dynamic";
 
 const DAYS_SHOWN = 30;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
+const WEEKDAY_NAMES: Record<string, string> = {
+  Mon: "Monday", Tue: "Tuesday", Wed: "Wednesday", Thu: "Thursday", Fri: "Friday", Sat: "Saturday", Sun: "Sunday",
+};
+const TIME_BLOCK_NAMES: Record<string, string> = {
+  "12–6am": "overnight", "6am–12pm": "mornings", "12–6pm": "afternoons", "6pm–12am": "evenings",
+};
 const TIME_BLOCKS = ["12–6am", "6am–12pm", "12–6pm", "6pm–12am"] as const;
 const TRAVEL_BUCKETS = [
   { label: "15 min or less", max: 15 },
@@ -120,6 +126,33 @@ export default async function StatsPage() {
   });
   const searchesInWindow = dayColumns.reduce((sum, d) => sum + d.value, 0);
 
+  // --- One-line takeaways: each chart's main finding, worked out from the data ---
+  const perDayAverage = (weekend: boolean) => {
+    const days = dayColumns.filter((d) => {
+      const weekday = nyParts(`${d.key}T12:00:00Z`).weekday;
+      return (weekday === "Sat" || weekday === "Sun") === weekend;
+    });
+    return days.length ? days.reduce((sum, d) => sum + d.value, 0) / days.length : 0;
+  };
+  const weekendAvg = perDayAverage(true);
+  const weekdayAvg = perDayAverage(false);
+  const busiestDay = dayColumns.reduce((best, d) => (d.value > best.value ? d : best), dayColumns[0]);
+  const dailyTakeaway = !searchesInWindow
+    ? undefined
+    : weekendAvg > weekdayAvg * 1.2
+      ? `Weekends are busiest: ${weekendAvg.toFixed(1)} searches a day vs ${weekdayAvg.toFixed(1)} on weekdays.`
+      : weekdayAvg > weekendAvg * 1.2
+        ? `Weekdays are busiest: ${weekdayAvg.toFixed(1)} searches a day vs ${weekendAvg.toFixed(1)} on weekends.`
+        : `Searches are steady all week. Busiest day: ${busiestDay.label} (${busiestDay.value}).`;
+
+  const busiestSlot = [...heat.entries()].sort((a, b) => b[1] - a[1])[0];
+  const heatTakeaway = busiestSlot
+    ? (() => {
+        const [weekday, block] = busiestSlot[0].split("|");
+        return `Busiest time: ${WEEKDAY_NAMES[weekday]} ${TIME_BLOCK_NAMES[block]} (${busiestSlot[1]} searches).`;
+      })()
+    : undefined;
+
   // What people ask for. Known options keep their order; anything else follows.
   const byActivity = tally(generations.map((g) => g.activity_type));
   const activityRows = [...new Set([...ACTIVITY_TYPES, ...byActivity.keys()])]
@@ -141,10 +174,30 @@ export default async function StatsPage() {
     return { label: bucket.label, value, tooltip: `${bucket.label}: ${value} searches (${percent(value, travel.length)})` };
   });
 
-  const topNeighborhoods = [...tally(suggestions.map((s) => s.neighborhood)).entries()]
-    .sort((a, b) => b[1] - a[1])
+  const neighborhoodCounts = [...tally(suggestions.map((s) => s.neighborhood)).entries()].sort((a, b) => b[1] - a[1]);
+  const topNeighborhoods = neighborhoodCounts
     .slice(0, 8)
     .map(([label, value]) => ({ label, value, tooltip: `${label}: ${value} suggestions` }));
+
+  const topOf = (rows: Array<{ label: string; value: number }>) =>
+    rows.reduce((best, r) => (r.value > best.value ? r : best), rows[0]);
+  const topActivity = topOf(activityRows);
+  const lowActivity = activityRows.reduce((low, r) => (r.value < low.value ? r : low), activityRows[0]);
+  const activityTakeaway = generations.length
+    ? `${topActivity.label} is asked for most (${percent(topActivity.value, generations.length)}); ${lowActivity.label} least (${percent(lowActivity.value, generations.length)}).`
+    : undefined;
+  const topTime = topOf(timeRows);
+  const timeTakeaway = generations.length
+    ? `${topTime.label} is the most requested time (${percent(topTime.value, generations.length)} of searches).`
+    : undefined;
+  const within30 = travel.filter((m) => m <= 30).length;
+  const travelTakeaway = travel.length
+    ? `${percent(within30, travel.length)} of people want somewhere within 30 minutes.`
+    : undefined;
+  const top3Share = neighborhoodCounts.slice(0, 3).reduce((sum, [, v]) => sum + v, 0);
+  const neighborhoodTakeaway = neighborhoodCounts.length
+    ? `${neighborhoodCounts[0][0]} leads; the top 3 neighborhoods get ${percent(top3Share, suggestions.length)} of all suggestions.`
+    : undefined;
 
   // Votes per suggestion.
   let upvotes = 0;
@@ -179,6 +232,15 @@ export default async function StatsPage() {
     .filter((r) => r.down > 0)
     .slice(0, 5);
 
+  const best = topRated[0];
+  const worst = lowestRated[0];
+  const ratingTakeaway =
+    best && worst
+      ? `Best: ${best.title} (+${best.score}). Most downvoted: ${worst.title} (${percent(worst.down, worst.up + worst.down)} down).`
+      : best
+        ? `Best: ${best.title} (+${best.score}). No downvotes yet.`
+        : undefined;
+
   const asOf = windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
   return (
@@ -210,12 +272,13 @@ export default async function StatsPage() {
         <Card
           title="Searches per day"
           subtitle={`${DAYS_SHOWN} days ending ${asOf} (the newest search)`}
+          takeaway={dailyTakeaway}
           className="md:col-span-2"
         >
           {searchesInWindow ? <ColumnChart columns={dayColumns} /> : <EmptyState>No searches in this window.</EmptyState>}
         </Card>
 
-        <Card title="When people search" subtitle="Weekday × time, New York time">
+        <Card title="When people search" subtitle="Weekday × time, New York time" takeaway={heatTakeaway}>
           {generations.length ? (
             <Heatmap rows={WEEKDAYS} columns={TIME_BLOCKS} values={(r, c) => heat.get(`${r}|${c}`) ?? 0} unit="searches" />
           ) : (
@@ -223,26 +286,32 @@ export default async function StatsPage() {
           )}
         </Card>
 
-        <Card title="Activity types" subtitle="All searches">
+        <Card title="Activity types" subtitle="All searches" takeaway={activityTakeaway}>
           {generations.length ? <BarList rows={activityRows} /> : <EmptyState>No searches yet.</EmptyState>}
         </Card>
 
-        <Card title="Time of day requested" subtitle="All searches">
+        <Card title="Time of day requested" subtitle="All searches" takeaway={timeTakeaway}>
           {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
         </Card>
 
         <Card
           title="How far people will travel"
           subtitle={medianTravel === null ? "Max one-way travel time per search" : `Max one-way travel time per search · median ${medianTravel} min`}
+          takeaway={travelTakeaway}
         >
           {travel.length ? <BarList rows={travelRows} /> : <EmptyState>No searches yet.</EmptyState>}
         </Card>
 
-        <Card title="Top neighborhoods" subtitle="Across all suggestions">
+        <Card title="Top neighborhoods" subtitle="Across all suggestions" takeaway={neighborhoodTakeaway}>
           {topNeighborhoods.length ? <BarList rows={topNeighborhoods} /> : <EmptyState>No suggestions yet.</EmptyState>}
         </Card>
 
-        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="md:col-span-2 xl:col-span-2">
+        <Card
+          title="How places are rated"
+          subtitle="Votes added up across every time a place was suggested"
+          takeaway={ratingTakeaway}
+          className="md:col-span-2 xl:col-span-2"
+        >
           <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
             <VoteList heading="Best rated (net score)" rows={topRated} empty="No upvoted places yet." />
             <VoteList heading="Most downvoted (share of votes)" rows={lowestRated} empty="No downvoted places yet." />
