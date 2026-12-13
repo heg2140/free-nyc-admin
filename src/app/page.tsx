@@ -9,6 +9,14 @@ export const dynamic = "force-dynamic";
 const DAYS_SHOWN = 30;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const TIME_BLOCKS = ["12–6am", "6am–12pm", "12–6pm", "6pm–12am"] as const;
+const TRAVEL_BUCKETS = [
+  { label: "15 min or less", max: 15 },
+  { label: "16–30 min", max: 30 },
+  { label: "31–45 min", max: 45 },
+  { label: "46–60 min", max: 60 },
+  { label: "61–90 min", max: 90 },
+  { label: "Over 90 min", max: Infinity },
+];
 
 type Generation = {
   created_at: string;
@@ -125,6 +133,13 @@ export default async function StatsPage() {
 
   const travel = generations.map((g) => g.max_travel_minutes).filter((m): m is number => typeof m === "number");
   const avgTravel = travel.length ? Math.round(travel.reduce((a, b) => a + b, 0) / travel.length) : null;
+  const sortedTravel = [...travel].sort((a, b) => a - b);
+  const medianTravel = sortedTravel.length ? sortedTravel[Math.floor(sortedTravel.length / 2)] : null;
+  const travelRows = TRAVEL_BUCKETS.map((bucket, i) => {
+    const min = i === 0 ? -Infinity : TRAVEL_BUCKETS[i - 1].max;
+    const value = travel.filter((m) => m > min && m <= bucket.max).length;
+    return { label: bucket.label, value, tooltip: `${bucket.label}: ${value} searches (${percent(value, travel.length)})` };
+  });
 
   const topNeighborhoods = [...tally(suggestions.map((s) => s.neighborhood)).entries()]
     .sort((a, b) => b[1] - a[1])
@@ -216,11 +231,18 @@ export default async function StatsPage() {
           {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
         </Card>
 
+        <Card
+          title="How far people will travel"
+          subtitle={medianTravel === null ? "Max one-way travel time per search" : `Max one-way travel time per search · median ${medianTravel} min`}
+        >
+          {travel.length ? <BarList rows={travelRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        </Card>
+
         <Card title="Top neighborhoods" subtitle="Across all suggestions">
           {topNeighborhoods.length ? <BarList rows={topNeighborhoods} /> : <EmptyState>No suggestions yet.</EmptyState>}
         </Card>
 
-        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="md:col-span-2 xl:col-span-3">
+        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="md:col-span-2 xl:col-span-2">
           <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
             <VoteList heading="Best rated (net score)" rows={topRated} empty="No upvoted places yet." />
             <VoteList heading="Most downvoted (share of votes)" rows={lowestRated} empty="No downvoted places yet." />

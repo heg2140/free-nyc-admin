@@ -7,6 +7,7 @@ import { ResourceForm } from "@/components/resource-form";
 import { deleteRow, updateRow } from "@/app/[resource]/actions";
 import { detailColumnsOf, getResource, permissionSummary } from "@/lib/resources";
 import {
+  loadAccounts,
   loadFieldOptions,
   loadRelationLabels,
   parseRowId,
@@ -39,7 +40,8 @@ export default async function ResourceDetailPage({
     .eq("id", rowId)
     .maybeSingle();
   if (!data) notFound();
-  const row = data as unknown as Record<string, unknown>;
+  const account = resource.accounts ? (await loadAccounts(supabase)).get(String(rowId)) : undefined;
+  const row: Record<string, unknown> = { ...(data as unknown as Record<string, unknown>), ...account };
 
   const editFields = resource.can.update
     ? (resource.fields ?? []).filter(

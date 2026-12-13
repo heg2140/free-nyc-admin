@@ -60,9 +60,32 @@ export async function loadFieldOptions(supabase: SupabaseClient, fields: Field[]
   return options;
 }
 
-// The column list for a select() call (always includes id).
+// The column list for a select() call (always includes id). Account columns
+// aren't in the table, so they're left out.
 export function selectColumns(columns: Column[]) {
-  return [...new Set(["id", ...columns.map((c) => c.key)])].join(", ");
+  return [...new Set(["id", ...columns.filter((c) => !c.account).map((c) => c.key)])].join(", ");
+}
+
+export type Account = { email: string | null; signed_up_at: string | null; last_sign_in_at: string | null };
+
+// Emails and sign-in dates from auth.users, keyed by user id. The database
+// function only returns rows to superadmins.
+export async function loadAccounts(supabase: SupabaseClient) {
+  const { data, error } = await supabase.rpc("admin_list_users");
+  if (error) console.error("Couldn't load account emails:", error.message);
+  const rows = (data ?? []) as Array<{
+    id: string;
+    email: string | null;
+    created_at: string | null;
+    last_sign_in_at: string | null;
+  }>;
+  return new Map<string, Account>(
+    rows.map((r) => [r.id, { email: r.email, signed_up_at: r.created_at, last_sign_in_at: r.last_sign_in_at }])
+  );
+}
+
+export function withAccounts(rows: Row[], accounts: Map<string, Account>): Row[] {
+  return rows.map((r) => ({ ...r, ...accounts.get(String(r.id)) }));
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

@@ -70,6 +70,23 @@ select r.table_name, r.result,
      where i.table_name = r.table_name) as found_in
 from admin_setup_report r;
 
+-- Account emails and sign-in dates live in auth.users, which the website
+-- can't read. This returns them only when the caller is a superadmin.
+create or replace function public.admin_list_users()
+returns table (id uuid, email text, created_at timestamptz, last_sign_in_at timestamptz)
+language sql
+stable
+security definer
+set search_path = public, auth
+as $$
+  select u.id, u.email::text, u.created_at, u.last_sign_in_at
+  from auth.users u
+  where public.is_superadmin();
+$$;
+
+revoke all on function public.admin_list_users() from public, anon;
+grant execute on function public.admin_list_users() to authenticated;
+
 -- If you aren't a superadmin yet, replace the email and run this line:
 --
 -- update public.profiles

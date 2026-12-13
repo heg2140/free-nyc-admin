@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { requireSuperadmin } from "@/lib/auth";
 import { Cell } from "@/components/cell";
 import { RESOURCES, getResource, permissionSummary } from "@/lib/resources";
-import { loadRelationLabels, selectColumns } from "@/lib/resource-data";
+import { loadAccounts, loadRelationLabels, selectColumns, withAccounts } from "@/lib/resource-data";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +38,7 @@ export default async function ResourceListPage({
   if (!resource) notFound();
 
   const sp = await searchParams;
+  const accounts = resource.accounts ? await loadAccounts(supabase) : null;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const page = Math.max(1, Number(sp.page) || 1);
   const allowed = filterableColumns(slug);
@@ -57,11 +58,18 @@ export default async function ResourceListPage({
   if (q && resource.search?.length) {
     // Commas and parentheses would break the or() filter syntax.
     const term = q.replace(/[,()]/g, " ");
-    query = query.or(resource.search.map((c) => `${c}.ilike.%${term}%`).join(","));
+    const conditions = resource.search.map((c) => `${c}.ilike.%${term}%`);
+    // Emails aren't in the table, so match them here and search by id.
+    const emailMatches = [...(accounts ?? [])]
+      .filter(([, a]) => a.email?.toLowerCase().includes(term.toLowerCase()))
+      .map(([id]) => id);
+    if (emailMatches.length) conditions.push(`id.in.(${emailMatches.join(",")})`);
+    query = query.or(conditions.join(","));
   }
 
   const { data, count, error } = await query;
-  const rows = (data ?? []) as unknown as Record<string, unknown>[];
+  const tableRows = (data ?? []) as unknown as Record<string, unknown>[];
+  const rows = accounts ? withAccounts(tableRows, accounts) : tableRows;
   const labels = await loadRelationLabels(supabase, resource.listColumns, rows);
 
   const total = count ?? 0;
@@ -112,7 +120,7 @@ export default async function ResourceListPage({
             <input
               name="q"
               defaultValue={q}
-              placeholder={`Search ${resource.title.toLowerCase()}...`}
+              placeholder={`Search ${resource.title.toLowerCase()}${resource.accounts ? " by name or email" : ""}...`}
               className="w-64 rounded-lg border border-black/[.08] bg-white px-3 py-2 text-sm text-zinc-900 outline-none focus:border-zinc-800 dark:border-white/[.145] dark:bg-zinc-950 dark:text-zinc-50 dark:focus:border-zinc-200"
             />
             <button className="rounded-lg border border-black/[.08] px-4 py-2 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[.145] dark:text-zinc-300 dark:hover:bg-zinc-800">

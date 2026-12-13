@@ -10,6 +10,9 @@ export type Column = {
   format?: ColumnFormat;
   // Show a related row's label instead of the raw foreign key.
   relation?: Relation;
+  // Comes from the sign-in account (auth.users), not the table: see
+  // Resource.accounts.
+  account?: boolean;
 };
 
 export type Relation = { table: string; labelColumn: string };
@@ -52,6 +55,9 @@ export type Resource = {
   children?: Child[];
   // Huge tables: use a fast estimated count on the list page.
   estimateCount?: boolean;
+  // Rows are profiles: add each one's email and sign-in dates from
+  // auth.users (through the superadmin-only admin_list_users() function).
+  accounts?: boolean;
 };
 
 const created: Column = { key: "created_at", label: "Created", format: "date" };
@@ -71,24 +77,30 @@ export const RESOURCES: Resource[] = [
     title: "Users",
     singular: "User",
     group: "People",
-    description: "Every Free NYC profile. Read-only.",
+    description: "Every Free NYC account: email, name and sign-in dates. Read-only.",
     idType: "uuid",
-    labelColumn: "first_name",
+    labelColumn: "email",
     orderBy: { column: "updated_at", ascending: false },
     search: ["first_name", "last_name"],
+    accounts: true,
     listColumns: [
       { key: "avatar_url", label: "Photo", format: "image" },
+      { key: "email", label: "Email", account: true },
       { key: "first_name", label: "First name" },
       { key: "last_name", label: "Last name" },
       { key: "is_superadmin", label: "Superadmin", format: "boolean" },
-      modified,
+      { key: "signed_up_at", label: "Signed up", format: "date", account: true },
+      { key: "last_sign_in_at", label: "Last sign-in", format: "date", account: true },
     ],
     detailColumns: [
       { key: "id", label: "ID", format: "id" },
       { key: "avatar_url", label: "Photo", format: "image" },
+      { key: "email", label: "Email", account: true },
       { key: "first_name", label: "First name" },
       { key: "last_name", label: "Last name" },
       { key: "is_superadmin", label: "Superadmin", format: "boolean" },
+      { key: "signed_up_at", label: "Signed up", format: "date", account: true },
+      { key: "last_sign_in_at", label: "Last sign-in", format: "date", account: true },
       modified,
     ],
     can: {},
