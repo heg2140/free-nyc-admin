@@ -63,7 +63,7 @@ export async function loadFieldOptions(supabase: SupabaseClient, fields: Field[]
 // The column list for a select() call (always includes id). Account columns
 // aren't in the table, so they're left out.
 export function selectColumns(columns: Column[]) {
-  return [...new Set(["id", ...columns.filter((c) => !c.account).map((c) => c.key)])].join(", ");
+  return [...new Set(["id", ...columns.filter((c) => !c.account && !c.computed).map((c) => c.key)])].join(", ");
 }
 
 export type Account = { email: string | null; signed_up_at: string | null; last_sign_in_at: string | null };
@@ -94,4 +94,42 @@ export function parseRowId(resource: Resource, raw: string) {
   if (resource.idType === "uuid") return UUID.test(raw) ? raw : null;
   const id = Number(raw);
   return Number.isInteger(id) && id > 0 ? id : null;
+}
+
+export type VoteTally = { up: number; down: number };
+
+// Up/down vote totals for these rows: suggestions by their own votes,
+// searches by the votes on every suggestion they produced.
+export async function withVotes(
+  supabase: SupabaseClient,
+  kind: "suggestion" | "generation",
+  rows: Row[]
+): Promise<Row[]> {
+  const ids = rows.map((r) => r.id as number).filter((id) => id !== undefined);
+  if (!ids.length) return rows;
+
+  // Which suggestions count towards each row.
+  const owner = new Map<number, number>(); // suggestion id -> row id
+  if (kind === "suggestion") {
+    for (const id of ids) owner.set(id, id);
+  } else {
+    const { data } = await supabase.from("suggestions").select("id, generation_id").in("generation_id", ids);
+    for (const s of (data ?? []) as Array<{ id: number; generation_id: number }>) owner.set(s.id, s.generation_id);
+  }
+
+  const totals = new Map<number, VoteTally>(ids.map((id) => [id, { up: 0, down: 0 }]));
+  const suggestionIds = [...owner.keys()];
+  for (let i = 0; i < suggestionIds.length; i += 300) {
+    const { data } = await supabase
+      .from("votes")
+      .select("suggestion_id, value")
+      .in("suggestion_id", suggestionIds.slice(i, i + 300));
+    for (const v of (data ?? []) as Array<{ suggestion_id: number; value: number }>) {
+      const t = totals.get(owner.get(v.suggestion_id)!);
+      if (!t) continue;
+      if (v.value > 0) t.up++;
+      else if (v.value < 0) t.down++;
+    }
+  }
+  return rows.map((r) => ({ ...r, votes: totals.get(r.id as number) }));
 }

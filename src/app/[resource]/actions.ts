@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { requireSuperadmin } from "@/lib/auth";
 import { getResource, type Field } from "@/lib/resources";
 import { parseRowId, UUID } from "@/lib/resource-data";
+import { loadPlace } from "@/lib/places";
 
 export type FormState = { error: string | null; saved?: boolean };
 
@@ -125,4 +126,50 @@ export async function deleteRow(slug: string, id: string, mode: ViewMode): Promi
   revalidatePath(`/${slug}`, "layout");
   if (mode === "panel") return { error: null };
   redirect(`/${slug}?deleted=1`);
+}
+
+// --- Places: every copy of a suggestion with the same title, edited together ---
+
+export async function updatePlace(
+  id: number,
+  mode: ViewMode,
+  _prev: FormState,
+  formData: FormData
+): Promise<FormState> {
+  const { supabase } = await requireSuperadmin();
+  const resource = getResource("suggestions");
+  if (!resource?.can.update || !resource.fields) return { error: "Not allowed." };
+  const place = await loadPlace(supabase, id);
+  if (!place) return { error: "This place no longer exists." };
+
+  const parsed = readValues(resource.fields, formData);
+  if ("error" in parsed) return { error: parsed.error ?? "Invalid input." };
+
+  const ids = place.copies.map((c) => c.id);
+  const { data, error } = await supabase.from("suggestions").update(parsed.values).in("id", ids).select("id");
+  if (error) return { error: `Couldn't save: ${friendly(error.message)}` };
+  if (!data?.length) return { error: "Nothing was saved. The database didn't allow the change." };
+
+  revalidatePath("/suggestions", "layout");
+  if (mode === "panel") return { error: null, saved: true };
+  redirect(`/suggestions/${id}?saved=updated`);
+}
+
+export async function deletePlace(id: number, mode: ViewMode): Promise<FormState> {
+  const { supabase } = await requireSuperadmin();
+  const resource = getResource("suggestions");
+  if (!resource?.can.delete) return { error: "Not allowed." };
+  const place = await loadPlace(supabase, id);
+  if (!place) return { error: "This place no longer exists." };
+
+  const ids = place.copies.map((c) => c.id);
+  const { data, error } = await supabase.from("suggestions").delete().in("id", ids).select("id");
+  if (error || !data?.length) {
+    const message = error ? friendly(error.message) : "The database didn't allow the delete.";
+    return { error: `Couldn't delete it: ${message}` };
+  }
+
+  revalidatePath("/suggestions", "layout");
+  if (mode === "panel") return { error: null };
+  redirect("/suggestions?deleted=1");
 }

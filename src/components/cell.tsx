@@ -1,5 +1,6 @@
 import Link from "next/link";
 import type { Column } from "@/lib/resources";
+import { VoteSplit } from "@/components/charts";
 
 const RELATION_ROUTES: Record<string, string> = {
   profiles: "users",
@@ -37,6 +38,11 @@ export function Cell({
 }) {
   if (value === null || value === undefined || value === "") {
     return <span className="text-zinc-400 dark:text-zinc-600">—</span>;
+  }
+
+  if (column.format === "votes") {
+    const t = value as { up: number; down: number };
+    return <VoteSplit up={t.up} down={t.down} />;
   }
 
   if (column.format === "image") {

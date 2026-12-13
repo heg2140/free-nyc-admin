@@ -12,7 +12,9 @@ import {
   loadRelationLabels,
   parseRowId,
   selectColumns,
+  withVotes,
 } from "@/lib/resource-data";
+import { PlaceView } from "@/components/place-view";
 
 const CHILD_PREVIEW = 10;
 
@@ -37,6 +39,11 @@ export async function RecordView({
   const rowId = parseRowId(resource, id);
   if (rowId === null) notFound();
 
+  // Suggestions are shown as places: every copy of the same title together.
+  if (resource.groupByPlace) {
+    return <PlaceView id={Number(rowId)} mode={mode} saved={saved} actionError={actionError} />;
+  }
+
   const columns = detailColumnsOf(resource);
   const { data } = await supabase
     .from(resource.table)
@@ -45,7 +52,8 @@ export async function RecordView({
     .maybeSingle();
   if (!data) notFound();
   const account = resource.accounts ? (await loadAccounts(supabase)).get(String(rowId)) : undefined;
-  const row: Record<string, unknown> = { ...(data as unknown as Record<string, unknown>), ...account };
+  const baseRow: Record<string, unknown> = { ...(data as unknown as Record<string, unknown>), ...account };
+  const row = resource.votes ? (await withVotes(supabase, resource.votes, [baseRow]))[0] : baseRow;
 
   const editFields = resource.can.update
     ? (resource.fields ?? []).filter(
@@ -65,7 +73,8 @@ export async function RecordView({
           .eq(child.foreignKey, rowId)
           .order(childResource.orderBy.column, { ascending: childResource.orderBy.ascending })
           .limit(CHILD_PREVIEW);
-        const rows = (childRows ?? []) as unknown as Record<string, unknown>[];
+        const tableRows = (childRows ?? []) as unknown as Record<string, unknown>[];
+        const rows = childResource.votes ? await withVotes(supabase, childResource.votes, tableRows) : tableRows;
         return {
           child,
           childResource,

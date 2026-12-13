@@ -3,7 +3,8 @@ import { notFound } from "next/navigation";
 import { requireSuperadmin } from "@/lib/auth";
 import { Cell } from "@/components/cell";
 import { RESOURCES, getResource, permissionSummary } from "@/lib/resources";
-import { loadAccounts, loadRelationLabels, selectColumns, withAccounts } from "@/lib/resource-data";
+import { loadAccounts, loadRelationLabels, selectColumns, withAccounts, withVotes } from "@/lib/resource-data";
+import { PlaceList } from "@/components/place-list";
 
 export const dynamic = "force-dynamic";
 
@@ -38,6 +39,9 @@ export default async function ResourceListPage({
   if (!resource) notFound();
 
   const sp = await searchParams;
+  // Suggestions are listed as places: one row per title, however many copies.
+  if (resource.groupByPlace) return <PlaceList searchParams={sp} />;
+
   const accounts = resource.accounts ? await loadAccounts(supabase) : null;
   const q = typeof sp.q === "string" ? sp.q.trim() : "";
   const page = Math.max(1, Number(sp.page) || 1);
@@ -69,7 +73,8 @@ export default async function ResourceListPage({
 
   const { data, count, error } = await query;
   const tableRows = (data ?? []) as unknown as Record<string, unknown>[];
-  const rows = accounts ? withAccounts(tableRows, accounts) : tableRows;
+  const withAccountRows = accounts ? withAccounts(tableRows, accounts) : tableRows;
+  const rows = resource.votes ? await withVotes(supabase, resource.votes, withAccountRows) : withAccountRows;
   const labels = await loadRelationLabels(supabase, resource.listColumns, rows);
 
   const total = count ?? 0;

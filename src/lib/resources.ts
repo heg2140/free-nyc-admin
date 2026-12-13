@@ -2,7 +2,7 @@
 // The generic pages under src/app/[resource] read this config, so adding a
 // table here adds its list, detail, create and edit pages.
 
-export type ColumnFormat = "text" | "long" | "date" | "boolean" | "number" | "image" | "id";
+export type ColumnFormat = "text" | "long" | "date" | "boolean" | "number" | "image" | "id" | "votes";
 
 export type Column = {
   key: string;
@@ -13,6 +13,8 @@ export type Column = {
   // Comes from the sign-in account (auth.users), not the table: see
   // Resource.accounts.
   account?: boolean;
+  // Worked out by the app, not stored in the table (e.g. vote totals).
+  computed?: boolean;
 };
 
 export type Relation = { table: string; labelColumn: string };
@@ -58,6 +60,12 @@ export type Resource = {
   // Rows are profiles: add each one's email and sign-in dates from
   // auth.users (through the superadmin-only admin_list_users() function).
   accounts?: boolean;
+  // Each row gets a "votes" value ({ up, down }): from its own votes
+  // ("suggestion") or from the votes on all of its suggestions ("generation").
+  votes?: "suggestion" | "generation";
+  // The list and record views group rows by place (same title) instead of
+  // showing every copy: see src/lib/places.ts.
+  groupByPlace?: boolean;
 };
 
 const created: Column = { key: "created_at", label: "Created", format: "date" };
@@ -127,9 +135,11 @@ export const RESOURCES: Resource[] = [
       { key: "activity_type", label: "Activity type" },
       { key: "time_of_day", label: "Time of day" },
       { key: "max_travel_minutes", label: "Max travel (min)", format: "number" },
+      { key: "votes", label: "Votes", format: "votes", computed: true },
       { key: "user_id", label: "User", relation: PROFILE },
       created,
     ],
+    votes: "generation",
     detailColumns: [
       { key: "starting_point", label: "Starting point", format: "long" },
       { key: "start_lat", label: "Latitude", format: "number" },
@@ -138,6 +148,7 @@ export const RESOURCES: Resource[] = [
       { key: "time_of_day", label: "Time of day" },
       { key: "max_travel_minutes", label: "Max travel (min)", format: "number" },
       { key: "user_id", label: "User", relation: PROFILE },
+      { key: "votes", label: "Votes on its suggestions", format: "votes", computed: true },
       { key: "prompt", label: "Prompt sent to Gemini", format: "long" },
       created,
     ],
@@ -150,16 +161,18 @@ export const RESOURCES: Resource[] = [
     title: "Suggestions",
     singular: "Suggestion",
     group: "Activity",
-    description: "Free activities Gemini suggested. Fix or remove bad ones here.",
+    description: "Places Gemini suggests, grouped: each place appears once, however many searches it came up in. Fix or remove bad ones here.",
     idType: "number",
     labelColumn: "title",
     orderBy: { column: "created_at", ascending: false },
     search: ["title", "description", "neighborhood"],
+    groupByPlace: true,
+    votes: "suggestion",
+    // Used where single copies are listed (e.g. a search's suggestions).
     listColumns: [
       { key: "title", label: "Title" },
       { key: "neighborhood", label: "Neighborhood" },
-      { key: "activity_type", label: "Activity type" },
-      { key: "description", label: "Description", format: "long" },
+      { key: "votes", label: "Votes", format: "votes", computed: true },
       { key: "generation_id", label: "Search", relation: GENERATION },
       created,
     ],
