@@ -16,22 +16,22 @@ export function Card({
 }) {
   return (
     <section
-      className={`rounded-2xl border border-black/[.08] bg-white p-5 dark:border-white/[.1] dark:bg-zinc-900 ${className}`}
+      className={`rounded-xl border border-black/[.08] bg-white p-4 dark:border-white/[.1] dark:bg-zinc-900 ${className}`}
     >
-      <h2 className="font-semibold text-zinc-900 dark:text-zinc-50">{title}</h2>
+      <h2 className="text-sm font-semibold text-zinc-900 dark:text-zinc-50">{title}</h2>
       {subtitle && (
-        <p className="mt-0.5 text-sm text-zinc-500 dark:text-zinc-400">
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">
           {subtitle}
         </p>
       )}
-      <div className="mt-4">{children}</div>
+      <div className="mt-3">{children}</div>
     </section>
   );
 }
 
 export function EmptyState({ children }: { children: ReactNode }) {
   return (
-    <p className="py-6 text-center text-sm text-zinc-500 dark:text-zinc-400">
+    <p className="py-4 text-center text-sm text-zinc-500 dark:text-zinc-400">
       {children}
     </p>
   );
@@ -55,15 +55,15 @@ export function StatTile({
   detail?: string;
 }) {
   return (
-    <div className="rounded-2xl border border-black/[.08] bg-white p-5 dark:border-white/[.1] dark:bg-zinc-900">
-      <p className="text-sm font-medium text-zinc-500 dark:text-zinc-400">
+    <div className="rounded-xl border border-black/[.08] bg-white px-4 py-3 dark:border-white/[.1] dark:bg-zinc-900">
+      <p className="text-xs font-medium text-zinc-500 dark:text-zinc-400">
         {label}
       </p>
-      <p className="mt-1 text-3xl font-semibold tracking-tight text-zinc-900 tabular-nums dark:text-zinc-50">
+      <p className="mt-0.5 text-2xl font-semibold tracking-tight text-zinc-900 tabular-nums dark:text-zinc-50">
         {value}
       </p>
       {detail && (
-        <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{detail}</p>
+        <p className="mt-0.5 text-xs text-zinc-500 dark:text-zinc-400">{detail}</p>
       )}
     </div>
   );
@@ -81,16 +81,16 @@ export function BarList({
 }) {
   const top = max ?? Math.max(1, ...rows.map((r) => r.value));
   return (
-    <ul className="flex flex-col gap-2.5">
+    <ul className="flex flex-col gap-1.5">
       {rows.map((row) => (
-        <li key={row.label} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-3 sm:grid-cols-[minmax(0,12rem)_1fr]">
-          <span className="truncate text-sm text-zinc-700 dark:text-zinc-300" title={row.label}>
+        <li key={row.label} className="grid grid-cols-[minmax(0,8rem)_1fr] items-center gap-3">
+          <span className="truncate text-xs text-zinc-700 dark:text-zinc-300" title={row.label}>
             {row.label}
           </span>
           <span className="flex items-center gap-2">
             <span
               tabIndex={0}
-              className="group relative block h-3.5 rounded-r-[4px] outline-none"
+              className="group relative block h-3 rounded-r-[4px] outline-none"
               style={{
                 width: `${Math.max(1, (row.value / top) * 100)}%`,
                 background: "var(--viz-bar)",
@@ -111,7 +111,7 @@ export function BarList({
 // Vertical columns over time (one column per day).
 export function ColumnChart({
   columns,
-  height = 140,
+  height = 110,
 }: {
   columns: Array<{ key: string; label: string; value: number }>;
   height?: number;
@@ -195,7 +195,7 @@ export function Heatmap({
                   <td
                     key={c}
                     tabIndex={0}
-                    className="group relative h-9 min-w-14 rounded-md text-center text-xs font-medium tabular-nums outline-none"
+                    className="group relative h-7 min-w-10 rounded-md text-center text-xs font-medium tabular-nums outline-none"
                     style={{ background: colorFor(v) }}
                   >
                     <span

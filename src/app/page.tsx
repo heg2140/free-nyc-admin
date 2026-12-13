@@ -147,21 +147,35 @@ export default async function StatsPage() {
     tallyBySuggestion.set(v.suggestion_id, t);
   }
   const totalVotes = upvotes + downvotes;
-  const titleOf = new Map(suggestions.map((s) => [s.id, s.title]));
-  const ranked = [...tallyBySuggestion.entries()].map(([id, t]) => ({ id, ...t, score: t.up - t.down }));
-  const topRated = [...ranked].sort((a, b) => b.score - a.score || b.up - a.up).filter((r) => r.score > 0).slice(0, 6);
-  const lowestRated = [...ranked].sort((a, b) => a.score - b.score || b.down - a.down).filter((r) => r.score < 0).slice(0, 6);
+  // Rate places, not rows: the AI suggests the same place many times.
+  const titleOf = new Map(suggestions.map((s) => [s.id, s.title.trim()]));
+  const byPlace = new Map<string, { title: string; up: number; down: number }>();
+  for (const [id, t] of tallyBySuggestion) {
+    const title = titleOf.get(id) ?? `Suggestion #${id}`;
+    const place = byPlace.get(title.toLowerCase()) ?? { title, up: 0, down: 0 };
+    place.up += t.up;
+    place.down += t.down;
+    byPlace.set(title.toLowerCase(), place);
+  }
+  const ranked = [...byPlace.values()].map((p) => ({ ...p, score: p.up - p.down }));
+  const topRated = [...ranked].sort((a, b) => b.score - a.score || b.up - a.up).filter((r) => r.score > 0).slice(0, 5);
+  const lowestRated = [...ranked]
+    .sort((a, b) => b.down / (b.up + b.down) - a.down / (a.up + a.down) || b.down - a.down)
+    .filter((r) => r.down > 0)
+    .slice(0, 5);
 
   const asOf = windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
   return (
-    <main className="w-full px-6 py-8">
-      <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Stats</h1>
-      <p className="mt-1 text-zinc-600 dark:text-zinc-400">
-        What people search Free NYC for, what Gemini suggests, and how people react.
-      </p>
+    <main className="w-full px-6 py-6">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+        <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Stats</h1>
+        <p className="text-sm text-zinc-500 dark:text-zinc-400">
+          What people search for, what Gemini suggests, and how people react.
+        </p>
+      </div>
 
-      <div className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-5">
+      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatTile label="Users" value={users.toLocaleString()} />
         <StatTile
           label="Searches"
@@ -177,24 +191,16 @@ export default async function StatsPage() {
         <StatTile label="Saves" value={saves.toLocaleString()} detail={`${percent(saves, suggestions.length)} of suggestions`} />
       </div>
 
-      <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
+      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
         <Card
           title="Searches per day"
           subtitle={`${DAYS_SHOWN} days ending ${asOf} (the newest search)`}
-          className="xl:col-span-2"
+          className="md:col-span-2"
         >
           {searchesInWindow ? <ColumnChart columns={dayColumns} /> : <EmptyState>No searches in this window.</EmptyState>}
         </Card>
 
-        <Card title="What people look for" subtitle="All searches by activity type">
-          {generations.length ? <BarList rows={activityRows} /> : <EmptyState>No searches yet.</EmptyState>}
-        </Card>
-
-        <Card title="When they want to go" subtitle="All searches by time of day requested">
-          {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
-        </Card>
-
-        <Card title="When people search" subtitle="All searches by weekday and time (New York time)">
+        <Card title="When people search" subtitle="Weekday × time, New York time">
           {generations.length ? (
             <Heatmap rows={WEEKDAYS} columns={TIME_BLOCKS} values={(r, c) => heat.get(`${r}|${c}`) ?? 0} unit="searches" />
           ) : (
@@ -202,44 +208,50 @@ export default async function StatsPage() {
           )}
         </Card>
 
-        <Card title="Most suggested neighborhoods" subtitle="Top 8 across all suggestions">
+        <Card title="Activity types" subtitle="All searches">
+          {generations.length ? <BarList rows={activityRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        </Card>
+
+        <Card title="Time of day requested" subtitle="All searches">
+          {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        </Card>
+
+        <Card title="Top neighborhoods" subtitle="Across all suggestions">
           {topNeighborhoods.length ? <BarList rows={topNeighborhoods} /> : <EmptyState>No suggestions yet.</EmptyState>}
         </Card>
 
-        <VoteTable title="Best-rated suggestions" subtitle="Highest net score (upvotes − downvotes)" rows={topRated} titleOf={titleOf} empty="No upvoted suggestions yet." />
-        <VoteTable title="Worst-rated suggestions" subtitle="Lowest net score: candidates to fix or remove" rows={lowestRated} titleOf={titleOf} empty="No downvoted suggestions yet." />
+        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="md:col-span-2 xl:col-span-3">
+          <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
+            <VoteList heading="Best rated (net score)" rows={topRated} empty="No upvoted places yet." />
+            <VoteList heading="Most downvoted (share of votes)" rows={lowestRated} empty="No downvoted places yet." />
+          </div>
+        </Card>
       </div>
-
-      <p className="mt-6 text-xs text-zinc-500 dark:text-zinc-400">
-        Browse the underlying rows from the sidebar, for example{" "}
-        <Link href="/searches" className="underline">Searches</Link> or{" "}
-        <Link href="/suggestions" className="underline">Suggestions</Link>.
-      </p>
     </main>
   );
 }
 
-function VoteTable({
-  title,
-  subtitle,
+function VoteList({
+  heading,
   rows,
-  titleOf,
   empty,
 }: {
-  title: string;
-  subtitle: string;
-  rows: Array<{ id: number; up: number; down: number; score: number }>;
-  titleOf: Map<number, string>;
+  heading: string;
+  rows: Array<{ title: string; up: number; down: number }>;
   empty: string;
 }) {
   return (
-    <Card title={title} subtitle={subtitle}>
+    <div>
+      <p className="mb-1 text-xs font-medium text-zinc-500 dark:text-zinc-400">{heading}</p>
       {rows.length ? (
         <ul className="flex flex-col divide-y divide-black/[.06] dark:divide-white/[.08]">
           {rows.map((r) => (
-            <li key={r.id} className="flex items-center justify-between gap-4 py-2">
-              <Link href={`/suggestions/${r.id}`} className="truncate text-sm text-zinc-800 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-200 dark:decoration-zinc-600">
-                {titleOf.get(r.id) ?? `Suggestion #${r.id}`}
+            <li key={r.title} className="flex items-center justify-between gap-4 py-1.5">
+              <Link
+                href={`/suggestions?q=${encodeURIComponent(r.title)}`}
+                className="truncate text-sm text-zinc-800 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-200 dark:decoration-zinc-600"
+              >
+                {r.title}
               </Link>
               <VoteSplit up={r.up} down={r.down} />
             </li>
@@ -248,6 +260,6 @@ function VoteTable({
       ) : (
         <EmptyState>{empty}</EmptyState>
       )}
-    </Card>
+    </div>
   );
 }
