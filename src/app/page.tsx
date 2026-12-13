@@ -1,31 +1,19 @@
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSuperadmin } from "@/lib/auth";
-import { ACTIVITY_TYPES, TIMES_OF_DAY } from "@/lib/constants";
-import { AttentionStrip, BarList, Card, ColumnChart, EmptyState, Heatmap, StatTile, VoteSplit } from "@/components/charts";
+import { AttentionStrip, BarList, Card, ColumnChart, EmptyState, StatTile, VoteSplit } from "@/components/charts";
 
 export const dynamic = "force-dynamic";
 
-const DAYS_SHOWN = 30;
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
-const TIME_BLOCKS = ["12–6am", "6am–12pm", "12–6pm", "6pm–12am"] as const;
-const TRAVEL_BUCKETS = [
-  { label: "15 min or less", max: 15 },
-  { label: "16–30 min", max: 30 },
-  { label: "31–45 min", max: 45 },
-  { label: "46–60 min", max: 60 },
-  { label: "61–90 min", max: 90 },
-  { label: "Over 90 min", max: Infinity },
-];
+// The Stats page is built around one staff goal: every suggestion a student
+// sees should be worth their trip. So it answers: is quality good, is it
+// getting better, and what should I fix next?
 
-type Generation = {
-  created_at: string;
-  activity_type: string | null;
-  time_of_day: string | null;
-  max_travel_minutes: number | null;
-};
-type Suggestion = { id: number; title: string; neighborhood: string | null };
-type Vote = { suggestion_id: number; value: number };
+const WEEKS_SHOWN = 6;
+
+type Suggestion = { id: number; title: string; activity_type: string | null };
+type Vote = { suggestion_id: number; value: number; created_at: string };
+type Tally = { up: number; down: number };
 
 async function count(supabase: SupabaseClient, table: string, column = "id") {
   const { count: n } = await supabase.from(table).select(column, { count: "exact", head: true });
@@ -47,27 +35,6 @@ async function loadAll<T>(supabase: SupabaseClient, table: string, columns: stri
   return rows;
 }
 
-function nyParts(iso: string) {
-  const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: "America/New_York",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      weekday: "short",
-      hour: "numeric",
-      hourCycle: "h23",
-    })
-      .formatToParts(new Date(iso))
-      .map((p) => [p.type, p.value])
-  );
-  return {
-    day: `${parts.year}-${parts.month}-${parts.day}`,
-    weekday: parts.weekday as (typeof WEEKDAYS)[number],
-    hour: Number(parts.hour),
-  };
-}
-
 function daysAgo(days: number) {
   return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
 }
@@ -76,25 +43,36 @@ function percent(part: number, whole: number) {
   return whole === 0 ? "—" : `${Math.round((part / whole) * 100)}%`;
 }
 
-function tally(values: Array<string | null>) {
-  const map = new Map<string, number>();
-  for (const v of values) {
-    const key = v?.trim();
-    if (key) map.set(key, (map.get(key) ?? 0) + 1);
-  }
-  return map;
+function upRate(t: Tally) {
+  const total = t.up + t.down;
+  return total === 0 ? null : t.up / total;
+}
+
+function add(map: Map<string, Tally>, key: string, value: number) {
+  const t = map.get(key) ?? { up: 0, down: 0 };
+  if (value > 0) t.up++;
+  else if (value < 0) t.down++;
+  map.set(key, t);
+}
+
+function shortDate(date: Date) {
+  return date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" });
 }
 
 export default async function StatsPage() {
   const { supabase } = await requireSuperadmin();
 
   const weekAgo = daysAgo(7);
-  const [users, saves, generations, suggestions, votes, failedRuns] = await Promise.all([
-    count(supabase, "profiles"),
+  const [searches, searchesThisWeek, saves, suggestions, votes, failedRuns] = await Promise.all([
+    count(supabase, "generations"),
+    supabase
+      .from("generations")
+      .select("id", { count: "exact", head: true })
+      .gte("created_at", weekAgo.toISOString())
+      .then(({ count: n }) => n ?? 0),
     count(supabase, "saved_suggestions", "suggestion_id"),
-    loadAll<Generation>(supabase, "generations", "created_at, activity_type, time_of_day, max_travel_minutes", "created_at"),
-    loadAll<Suggestion>(supabase, "suggestions", "id, title, neighborhood", "id"),
-    loadAll<Vote>(supabase, "votes", "suggestion_id, value", "id"),
+    loadAll<Suggestion>(supabase, "suggestions", "id, title, activity_type", "id"),
+    loadAll<Vote>(supabase, "votes", "suggestion_id, value, created_at", "id"),
     supabase
       .from("prompt_chain_runs")
       .select("id", { count: "exact", head: true })
@@ -103,91 +81,67 @@ export default async function StatsPage() {
       .then(({ count: n }) => n ?? 0),
   ]);
 
-  // Anchor the "recent" window on the newest search, so a quiet month still shows data.
-  const newest = generations.at(-1);
-  const windowEnd = newest ? new Date(newest.created_at) : new Date();
-  const windowStart = new Date(windowEnd);
-  windowStart.setDate(windowEnd.getDate() - (DAYS_SHOWN - 1));
-  windowStart.setHours(0, 0, 0, 0);
+  const suggestionById = new Map(suggestions.map((s) => [s.id, s]));
 
-  // Searches per day, and by weekday x time of day (New York time).
-  const perDay = new Map<string, number>();
-  const heat = new Map<string, number>();
-  for (const g of generations) {
-    const { day, weekday, hour } = nyParts(g.created_at);
-    perDay.set(day, (perDay.get(day) ?? 0) + 1);
-    const key = `${weekday}|${TIME_BLOCKS[Math.floor(hour / 6)]}`;
-    heat.set(key, (heat.get(key) ?? 0) + 1);
+  // Votes added up overall, per place, per activity type and per week.
+  const overall: Tally = { up: 0, down: 0 };
+  const byPlace = new Map<string, Tally & { title: string }>();
+  const byType = new Map<string, Tally>();
+  const byWeek = new Map<string, Tally>();
+  const weekStarts = Array.from({ length: WEEKS_SHOWN }, (_, i) => daysAgo(7 * (WEEKS_SHOWN - i)));
+  for (const v of votes) {
+    if (v.value > 0) overall.up++;
+    else if (v.value < 0) overall.down++;
+
+    const s = suggestionById.get(v.suggestion_id);
+    // Rate places, not rows: the AI suggests the same place many times.
+    const title = s?.title.trim() ?? `Suggestion #${v.suggestion_id}`;
+    const place = byPlace.get(title.toLowerCase()) ?? { title, up: 0, down: 0 };
+    if (v.value > 0) place.up++;
+    else if (v.value < 0) place.down++;
+    byPlace.set(title.toLowerCase(), place);
+
+    if (s?.activity_type) add(byType, s.activity_type, v.value);
+
+    const at = new Date(v.created_at);
+    const week = weekStarts.findLastIndex((start) => at >= start);
+    if (week >= 0) add(byWeek, String(week), v.value);
   }
-  const dayColumns = Array.from({ length: DAYS_SHOWN }, (_, i) => {
-    const date = new Date(windowStart);
-    date.setDate(windowStart.getDate() + i);
-    const { day } = nyParts(date.toISOString());
+  const totalVotes = overall.up + overall.down;
+
+  // Is quality getting better? Share of votes that are upvotes, week by week.
+  const weekColumns = weekStarts.map((start, i) => {
+    const t = byWeek.get(String(i)) ?? { up: 0, down: 0 };
+    const rate = upRate(t);
+    const end = new Date(start.getTime() + 6 * 24 * 60 * 60 * 1000);
+    const label = `${shortDate(start)}–${shortDate(end)}`;
     return {
-      key: day,
-      label: date.toLocaleDateString("en-US", { month: "short", day: "numeric", timeZone: "America/New_York" }),
-      value: perDay.get(day) ?? 0,
+      key: String(i),
+      label,
+      value: rate === null ? 0 : Math.round(rate * 100),
+      tooltip: rate === null ? `${label}: no votes` : `${label}: ${Math.round(rate * 100)}% upvoted (${t.up + t.down} votes)`,
     };
   });
-  const searchesInWindow = dayColumns.reduce((sum, d) => sum + d.value, 0);
+  const thisWeekRate = upRate(byWeek.get(String(WEEKS_SHOWN - 1)) ?? { up: 0, down: 0 });
+  const lastWeekTally = byWeek.get(String(WEEKS_SHOWN - 2)) ?? { up: 0, down: 0 };
+  const lastWeekRate = upRate(lastWeekTally);
 
-  // What people ask for. Known options keep their order; anything else follows.
-  const byActivity = tally(generations.map((g) => g.activity_type));
-  const activityRows = [...new Set([...ACTIVITY_TYPES, ...byActivity.keys()])]
-    .map((label) => ({ label, value: byActivity.get(label) ?? 0 }))
-    .map((r) => ({ ...r, tooltip: `${r.label}: ${r.value} searches (${percent(r.value, generations.length)})` }));
+  // Which kinds of suggestions disappoint students? Lowest approval first.
+  const typeRows = [...byType.entries()]
+    .map(([label, t]) => ({ label, t, rate: upRate(t) ?? 0 }))
+    .sort((a, b) => a.rate - b.rate)
+    .map(({ label, t, rate }) => ({
+      label,
+      value: Math.round(rate * 100),
+      tooltip: `${label}: ${Math.round(rate * 100)}% upvoted (${(t.up + t.down).toLocaleString()} votes)`,
+    }));
 
-  const byTime = tally(generations.map((g) => g.time_of_day));
-  const timeRows = [...new Set([...TIMES_OF_DAY, ...byTime.keys()])]
-    .map((label) => ({ label, value: byTime.get(label) ?? 0 }))
-    .map((r) => ({ ...r, tooltip: `${r.label}: ${r.value} searches (${percent(r.value, generations.length)})` }));
-
-  const travel = generations.map((g) => g.max_travel_minutes).filter((m): m is number => typeof m === "number");
-  const avgTravel = travel.length ? Math.round(travel.reduce((a, b) => a + b, 0) / travel.length) : null;
-  const sortedTravel = [...travel].sort((a, b) => a - b);
-  const medianTravel = sortedTravel.length ? sortedTravel[Math.floor(sortedTravel.length / 2)] : null;
-  const travelRows = TRAVEL_BUCKETS.map((bucket, i) => {
-    const min = i === 0 ? -Infinity : TRAVEL_BUCKETS[i - 1].max;
-    const value = travel.filter((m) => m > min && m <= bucket.max).length;
-    return { label: bucket.label, value, tooltip: `${bucket.label}: ${value} searches (${percent(value, travel.length)})` };
-  });
-
-  const topNeighborhoods = [...tally(suggestions.map((s) => s.neighborhood)).entries()]
-    .sort((a, b) => b[1] - a[1])
-    .slice(0, 8)
-    .map(([label, value]) => ({ label, value, tooltip: `${label}: ${value} suggestions` }));
-
-  // Votes per suggestion.
-  let upvotes = 0;
-  let downvotes = 0;
-  const tallyBySuggestion = new Map<number, { up: number; down: number }>();
-  for (const v of votes) {
-    const t = tallyBySuggestion.get(v.suggestion_id) ?? { up: 0, down: 0 };
-    if (v.value > 0) {
-      t.up++;
-      upvotes++;
-    } else if (v.value < 0) {
-      t.down++;
-      downvotes++;
-    }
-    tallyBySuggestion.set(v.suggestion_id, t);
-  }
-  const totalVotes = upvotes + downvotes;
-  // Rate places, not rows: the AI suggests the same place many times.
-  const titleOf = new Map(suggestions.map((s) => [s.id, s.title.trim()]));
-  const byPlace = new Map<string, { title: string; up: number; down: number }>();
-  for (const [id, t] of tallyBySuggestion) {
-    const title = titleOf.get(id) ?? `Suggestion #${id}`;
-    const place = byPlace.get(title.toLowerCase()) ?? { title, up: 0, down: 0 };
-    place.up += t.up;
-    place.down += t.down;
-    byPlace.set(title.toLowerCase(), place);
-  }
+  // Which places to fix, and which are working.
   const ranked = [...byPlace.values()].map((p) => ({ ...p, score: p.up - p.down }));
   const topRated = [...ranked].sort((a, b) => b.score - a.score || b.up - a.up).filter((r) => r.score > 0).slice(0, 5);
   const lowestRated = [...ranked]
-    .sort((a, b) => b.down / (b.up + b.down) - a.down / (a.up + a.down) || b.down - a.down)
     .filter((r) => r.down > 0)
+    .sort((a, b) => b.down / (b.up + b.down) - a.down / (a.up + a.down) || b.down - a.down)
     .slice(0, 5);
 
   // --- Needs attention: only things a staff member should act on ---
@@ -208,18 +162,16 @@ export default async function StatsPage() {
     });
   }
 
-  const twoWeeksAgo = daysAgo(14);
-  const thisWeek = generations.filter((g) => new Date(g.created_at) >= weekAgo).length;
-  const lastWeek = generations.filter((g) => {
-    const t = new Date(g.created_at);
-    return t >= twoWeeksAgo && t < weekAgo;
-  }).length;
-  if (lastWeek >= 5 && Math.abs(thisWeek - lastWeek) / lastWeek >= 0.2) {
-    const change = Math.round(((thisWeek - lastWeek) / lastWeek) * 100);
+  if (
+    thisWeekRate !== null &&
+    lastWeekRate !== null &&
+    lastWeekTally.up + lastWeekTally.down >= 20 &&
+    lastWeekRate - thisWeekRate >= 0.1
+  ) {
     attention.push({
-      text: `Searches are ${change > 0 ? "up" : "down"} ${Math.abs(change)}% this week (${thisWeek} vs ${lastWeek} last week).`,
-      href: "/searches",
-      action: "See searches",
+      text: `Upvote rate fell to ${Math.round(thisWeekRate * 100)}% this week, from ${Math.round(lastWeekRate * 100)}% last week.`,
+      href: "/votes",
+      action: "See votes",
     });
   }
 
@@ -231,75 +183,65 @@ export default async function StatsPage() {
     });
   }
 
-  const asOf = windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
-
   return (
     <main className="w-full px-6 py-6">
       <div className="flex flex-wrap items-baseline justify-between gap-x-4">
         <h1 className="text-2xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Stats</h1>
         <p className="text-sm text-zinc-500 dark:text-zinc-400">
-          What people search for, what Gemini suggests, and how people react.
+          Are Free NYC&apos;s suggestions worth the trip, and what should be fixed next?
         </p>
       </div>
 
       <AttentionStrip items={attention} />
 
-      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-        <StatTile label="Users" value={users.toLocaleString()} />
+      <div className="mt-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
         <StatTile
-          label="Searches"
-          value={generations.length.toLocaleString()}
-          detail={avgTravel === null ? undefined : `Avg. max travel ${avgTravel} min`}
+          label="Upvote rate"
+          value={percent(overall.up, totalVotes)}
+          detail={`of ${totalVotes.toLocaleString()} votes`}
+        />
+        <StatTile
+          label="Saves"
+          value={saves.toLocaleString()}
+          detail={`${percent(saves, suggestions.length)} of suggestions saved`}
         />
         <StatTile
           label="Suggestions"
           value={suggestions.length.toLocaleString()}
-          detail={`${(suggestions.length / Math.max(1, generations.length)).toFixed(1)} per search`}
+          detail={`${(suggestions.length / Math.max(1, searches)).toFixed(1)} per search`}
         />
-        <StatTile label="Votes" value={totalVotes.toLocaleString()} detail={`${percent(upvotes, totalVotes)} upvotes`} />
-        <StatTile label="Saves" value={saves.toLocaleString()} detail={`${percent(saves, suggestions.length)} of suggestions`} />
+        <StatTile
+          label="Searches"
+          value={searches.toLocaleString()}
+          detail={`${searchesThisWeek.toLocaleString()} in the last 7 days`}
+        />
       </div>
 
-      <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+      <div className="mt-3 grid grid-cols-1 gap-3 lg:grid-cols-3">
         <Card
-          title="Searches per day"
-          subtitle={`${DAYS_SHOWN} days ending ${asOf} (the newest search)`}
-          className="md:col-span-2"
+          title="Is quality improving?"
+          subtitle={`Share of votes that are upvotes, by week (last ${WEEKS_SHOWN} weeks)`}
+          className="lg:col-span-2"
         >
-          {searchesInWindow ? <ColumnChart columns={dayColumns} /> : <EmptyState>No searches in this window.</EmptyState>}
-        </Card>
-
-        <Card title="When people search" subtitle="Weekday × time, New York time">
-          {generations.length ? (
-            <Heatmap rows={WEEKDAYS} columns={TIME_BLOCKS} values={(r, c) => heat.get(`${r}|${c}`) ?? 0} unit="searches" />
+          {totalVotes ? (
+            <ColumnChart columns={weekColumns} max={100} format={(v) => `${v}%`} />
           ) : (
-            <EmptyState>No searches yet.</EmptyState>
+            <EmptyState>No votes yet.</EmptyState>
           )}
         </Card>
 
-        <Card title="Activity types" subtitle="All searches">
-          {generations.length ? <BarList rows={activityRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        <Card title="Approval by activity type" subtitle="Share of votes that are upvotes, lowest first">
+          {typeRows.length ? (
+            <BarList rows={typeRows} max={100} format={(v) => `${v}%`} />
+          ) : (
+            <EmptyState>No votes yet.</EmptyState>
+          )}
         </Card>
 
-        <Card title="Time of day requested" subtitle="All searches">
-          {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
-        </Card>
-
-        <Card
-          title="How far people will travel"
-          subtitle={medianTravel === null ? "Max one-way travel time per search" : `Max one-way travel time per search · median ${medianTravel} min`}
-        >
-          {travel.length ? <BarList rows={travelRows} /> : <EmptyState>No searches yet.</EmptyState>}
-        </Card>
-
-        <Card title="Top neighborhoods" subtitle="Across all suggestions">
-          {topNeighborhoods.length ? <BarList rows={topNeighborhoods} /> : <EmptyState>No suggestions yet.</EmptyState>}
-        </Card>
-
-        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="md:col-span-2 xl:col-span-2">
+        <Card title="How places are rated" subtitle="Votes added up across every time a place was suggested" className="lg:col-span-3">
           <div className="grid grid-cols-1 gap-x-8 gap-y-4 lg:grid-cols-2">
-            <VoteList heading="Best rated (net score)" rows={topRated} empty="No upvoted places yet." />
             <VoteList heading="Most downvoted (share of votes)" rows={lowestRated} empty="No downvoted places yet." />
+            <VoteList heading="Best rated (net score)" rows={topRated} empty="No upvoted places yet." />
           </div>
         </Card>
       </div>

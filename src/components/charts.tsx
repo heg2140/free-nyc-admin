@@ -113,17 +113,21 @@ export function BarList({
 export function ColumnChart({
   columns,
   height = 110,
+  format = (v) => v.toLocaleString(),
+  max,
 }: {
-  columns: Array<{ key: string; label: string; value: number }>;
+  columns: Array<{ key: string; label: string; value: number; tooltip?: string }>;
   height?: number;
+  format?: (value: number) => string;
+  max?: number;
 }) {
-  const top = Math.max(1, ...columns.map((c) => c.value));
+  const top = max ?? Math.max(1, ...columns.map((c) => c.value));
   return (
     <div>
       <div className="relative flex items-end gap-[2px]" style={{ height }}>
         <span className="absolute inset-x-0 bottom-0 border-b" style={{ borderColor: "var(--viz-grid)" }} />
         <span className="absolute -top-1 left-0 text-[10px] text-zinc-500 tabular-nums dark:text-zinc-400">
-          {top}
+          {format(top)}
         </span>
         {columns.map((c) => (
           <span
@@ -135,9 +139,7 @@ export function ColumnChart({
               background: "var(--viz-bar)",
             }}
           >
-            <Tooltip>
-              {c.label}: {c.value.toLocaleString()}
-            </Tooltip>
+            <Tooltip>{c.tooltip ?? `${c.label}: ${format(c.value)}`}</Tooltip>
           </span>
         ))}
       </div>
