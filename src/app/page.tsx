@@ -2,7 +2,7 @@ import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSuperadmin } from "@/lib/auth";
 import { ACTIVITY_TYPES, TIMES_OF_DAY } from "@/lib/constants";
-import { BarList, Card, ColumnChart, EmptyState, Heatmap, StatTile, VoteSplit } from "@/components/charts";
+import { AttentionStrip, BarList, Card, ColumnChart, EmptyState, Heatmap, StatTile, VoteSplit } from "@/components/charts";
 
 export const dynamic = "force-dynamic";
 
@@ -68,6 +68,10 @@ function nyParts(iso: string) {
   };
 }
 
+function daysAgo(days: number) {
+  return new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+}
+
 function percent(part: number, whole: number) {
   return whole === 0 ? "—" : `${Math.round((part / whole) * 100)}%`;
 }
@@ -84,12 +88,19 @@ function tally(values: Array<string | null>) {
 export default async function StatsPage() {
   const { supabase } = await requireSuperadmin();
 
-  const [users, saves, generations, suggestions, votes] = await Promise.all([
+  const weekAgo = daysAgo(7);
+  const [users, saves, generations, suggestions, votes, failedRuns] = await Promise.all([
     count(supabase, "profiles"),
     count(supabase, "saved_suggestions", "suggestion_id"),
     loadAll<Generation>(supabase, "generations", "created_at, activity_type, time_of_day, max_travel_minutes", "created_at"),
     loadAll<Suggestion>(supabase, "suggestions", "id, title, neighborhood", "id"),
     loadAll<Vote>(supabase, "votes", "suggestion_id, value", "id"),
+    supabase
+      .from("prompt_chain_runs")
+      .select("id", { count: "exact", head: true })
+      .eq("status", "failed")
+      .gte("created_at", weekAgo.toISOString())
+      .then(({ count: n }) => n ?? 0),
   ]);
 
   // Anchor the "recent" window on the newest search, so a quiet month still shows data.
@@ -179,6 +190,47 @@ export default async function StatsPage() {
     .filter((r) => r.down > 0)
     .slice(0, 5);
 
+  // --- Needs attention: only things a staff member should act on ---
+  const attention: Array<{ text: string; href: string; action: string }> = [];
+
+  const mostlyDown = ranked
+    .filter((p) => p.up + p.down >= 5 && p.down / (p.up + p.down) >= 0.5)
+    .sort((a, b) => b.down / (b.up + b.down) - a.down / (a.up + a.down));
+  if (mostlyDown.length) {
+    const worstPlace = mostlyDown[0];
+    attention.push({
+      text:
+        mostlyDown.length === 1
+          ? `${worstPlace.title} is mostly downvoted (${percent(worstPlace.down, worstPlace.up + worstPlace.down)} down).`
+          : `${mostlyDown.length} places are mostly downvoted, worst: ${worstPlace.title} (${percent(worstPlace.down, worstPlace.up + worstPlace.down)} down).`,
+      href: `/suggestions?q=${encodeURIComponent(worstPlace.title)}`,
+      action: "Review",
+    });
+  }
+
+  const twoWeeksAgo = daysAgo(14);
+  const thisWeek = generations.filter((g) => new Date(g.created_at) >= weekAgo).length;
+  const lastWeek = generations.filter((g) => {
+    const t = new Date(g.created_at);
+    return t >= twoWeeksAgo && t < weekAgo;
+  }).length;
+  if (lastWeek >= 5 && Math.abs(thisWeek - lastWeek) / lastWeek >= 0.2) {
+    const change = Math.round(((thisWeek - lastWeek) / lastWeek) * 100);
+    attention.push({
+      text: `Searches are ${change > 0 ? "up" : "down"} ${Math.abs(change)}% this week (${thisWeek} vs ${lastWeek} last week).`,
+      href: "/searches",
+      action: "See searches",
+    });
+  }
+
+  if (failedRuns > 0) {
+    attention.push({
+      text: `${failedRuns} prompt chain ${failedRuns === 1 ? "run" : "runs"} failed in the last 7 days.`,
+      href: "/prompt-chain-runs?f_status=failed",
+      action: "See failures",
+    });
+  }
+
   const asOf = windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
   return (
@@ -190,7 +242,9 @@ export default async function StatsPage() {
         </p>
       </div>
 
-      <div className="mt-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+      <AttentionStrip items={attention} />
+
+      <div className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
         <StatTile label="Users" value={users.toLocaleString()} />
         <StatTile
           label="Searches"
