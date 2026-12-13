@@ -25,11 +25,15 @@ export function Cell({
   value,
   label,
   full = false,
+  replace = false,
 }: {
   column: Column;
   value: unknown;
   label?: string;
   full?: boolean;
+  // Inside the side panel, links swap the panel's record instead of adding
+  // a history entry, so Back and Close always return to the list.
+  replace?: boolean;
 }) {
   if (value === null || value === undefined || value === "") {
     return <span className="text-zinc-400 dark:text-zinc-600">—</span>;
@@ -77,7 +81,7 @@ export function Cell({
     const text = label ?? `#${String(value)}`;
     const route = RELATION_ROUTES[column.relation.table];
     return route ? (
-      <Link href={`/${route}/${String(value)}`} className="underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-900 dark:decoration-zinc-600 dark:hover:decoration-zinc-100">
+      <Link href={`/${route}/${String(value)}`} replace={replace} className="underline decoration-zinc-300 underline-offset-2 hover:decoration-zinc-900 dark:decoration-zinc-600 dark:hover:decoration-zinc-100">
         {text}
       </Link>
     ) : (

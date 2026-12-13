@@ -6,7 +6,11 @@ import { requireSuperadmin } from "@/lib/auth";
 import { getResource, type Field } from "@/lib/resources";
 import { parseRowId, UUID } from "@/lib/resource-data";
 
-export type FormState = { error: string | null };
+export type FormState = { error: string | null; saved?: boolean };
+
+// "page": the full record page (redirects back to it with a message).
+// "panel": the side panel over a list (stays put and reports the result).
+export type ViewMode = "page" | "panel";
 
 
 // Only fields listed in the resource config are ever written, whatever the
@@ -72,6 +76,7 @@ export async function createRow(
 export async function updateRow(
   slug: string,
   id: string,
+  mode: ViewMode,
   _prev: FormState,
   formData: FormData
 ): Promise<FormState> {
@@ -95,27 +100,29 @@ export async function updateRow(
   if (error) return { error: `Couldn't save: ${friendly(error.message)}` };
   if (!data?.length) return { error: "Nothing was saved. The database didn't allow the change." };
 
-  revalidatePath(`/${slug}`);
+  revalidatePath(`/${slug}`, "layout");
+  if (mode === "panel") return { error: null, saved: true };
   redirect(`/${slug}/${rowId}?saved=updated`);
 }
 
-export async function deleteRow(slug: string, id: string) {
+export async function deleteRow(slug: string, id: string, mode: ViewMode): Promise<FormState> {
   const { supabase } = await requireSuperadmin();
   const resource = getResource(slug);
-  if (!resource?.can.delete) redirect(`/${slug}`);
-  const rowId = parseRowId(resource!, id);
-  if (rowId === null) redirect(`/${slug}`);
+  if (!resource?.can.delete) return { error: "Not allowed." };
+  const rowId = parseRowId(resource, id);
+  if (rowId === null) return { error: "Unknown record." };
 
   const { data, error } = await supabase
-    .from(resource!.table)
+    .from(resource.table)
     .delete()
     .eq("id", rowId)
     .select("id");
   if (error || !data?.length) {
     const message = error ? friendly(error.message) : "The database didn't allow the delete.";
-    redirect(`/${slug}/${rowId}?error=${encodeURIComponent(message)}`);
+    return { error: `Couldn't delete it: ${message}` };
   }
 
-  revalidatePath(`/${slug}`);
+  revalidatePath(`/${slug}`, "layout");
+  if (mode === "panel") return { error: null };
   redirect(`/${slug}?deleted=1`);
 }

@@ -70,6 +70,9 @@ export function ResourceForm({
       })}
 
       {state.error && <p className="text-sm text-red-600 dark:text-red-400">{state.error}</p>}
+      {!pending && !state.error && state.saved && (
+        <p className="text-sm text-green-700 dark:text-green-400">✓ Saved. The list behind this panel is updated too.</p>
+      )}
 
       <button
         type="submit"

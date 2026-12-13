@@ -21,7 +21,7 @@ export const metadata: Metadata = {
   robots: { index: false, follow: false },
 };
 
-export default async function RootLayout({ children }: LayoutProps<"/">) {
+export default async function RootLayout({ children, panel }: LayoutProps<"/">) {
   // Only superadmins see the navigation; the proxy keeps everyone else on
   // /login or /not-authorized.
   const supabase = await createClient();
@@ -46,6 +46,7 @@ export default async function RootLayout({ children }: LayoutProps<"/">) {
               <SideNav />
             </aside>
             <div className="min-w-0 flex-1">{children}</div>
+            {panel}
           </div>
         ) : (
           children
