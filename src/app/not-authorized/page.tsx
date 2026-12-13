@@ -1,3 +1,4 @@
+import { redirect } from "next/navigation";
 import { createClient } from "@/lib/supabase/server";
 
 export default async function NotAuthorizedPage() {
@@ -5,6 +6,17 @@ export default async function NotAuthorizedPage() {
   const {
     data: { user },
   } = await supabase.auth.getUser();
+
+  // This page skips the proxy's admin check, so check here: anyone who has
+  // since been made a superadmin goes straight to the dashboard.
+  if (user) {
+    const { data: profile } = await supabase
+      .from("profiles")
+      .select("is_superadmin")
+      .eq("id", user.id)
+      .maybeSingle();
+    if (profile?.is_superadmin === true) redirect("/");
+  }
 
   return (
     <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 py-24 text-center">
