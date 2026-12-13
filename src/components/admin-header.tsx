@@ -12,7 +12,7 @@ export async function AdminHeader() {
       <div className="flex w-full flex-wrap items-center gap-x-6 gap-y-2 px-6 py-3">
         <Link href="/" className="flex items-baseline gap-2">
           <span className="text-lg font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">
-            Humor Project
+            Free NYC
           </span>
           <span className="rounded bg-zinc-900 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wider text-white dark:bg-zinc-100 dark:text-zinc-900">
             Admin

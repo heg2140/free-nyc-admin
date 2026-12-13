@@ -1,24 +1,19 @@
-# Humor Project Admin
+# Free NYC Admin
 
-Admin area for the Humor Project (Crackd) database, built on the course's teaching-data copy.
+Admin area for the Free NYC app (`nextjs-hello-world`). It reads the same Supabase project.
 
 | Section | Table | Access |
 |---|---|---|
 | Users | `profiles` | Read |
-| Allowed signup domains | `allowed_signup_domains` | Create / read / update / delete |
-| Whitelisted emails | `whitelist_email_addresses` | Create / read / update / delete |
-| Prompt chains | `humor_flavors` | Read |
-| Prompt chain steps | `humor_flavor_steps` | Read |
-| Prompt chain mix | `humor_flavor_mix` | Read / update |
-| Prompt chain runs | `llm_prompt_chains` | Read |
-| AI generated captions | `captions` | Read |
-| Images | `images` | Read |
-| Generation requests | `caption_requests` | Read |
-| LLM responses | `llm_model_responses` | Read |
-| AI generation examples | `caption_examples` | Create / read / update / delete |
-| LLM providers | `llm_providers` | Create / read / update / delete |
-| LLM models | `llm_models` | Create / read / update / delete |
-| Terms | `terms` | Create / read / update / delete |
+| Searches | `generations` | Read |
+| Suggestions | `suggestions` | Read / update / delete |
+| Votes | `votes` | Read |
+| Prompt chains | `prompt_chains` | Read |
+| Prompt chain steps | `prompt_chain_steps` | Read |
+| Prompt chain runs | `prompt_chain_runs` | Read |
+| Run step outputs | `prompt_chain_run_steps` | Read |
+
+The Stats page (`src/app/page.tsx`) charts searches per day, activity types, times of day, neighborhoods, votes and saves.
 
 Every section is described in `src/lib/resources.ts`. The generic pages in `src/app/[resource]` render the list, detail, create and edit views from that config, and the server actions only write the fields it allows.
 
@@ -35,7 +30,7 @@ where id = (select id from auth.users where email = 'you@example.com');
 
 ## Setup
 
-1. Restore the teaching data into a new Supabase project (see the data ZIP's `RESTORE.md`).
-2. Enable Google sign-in in that project and add `https://<your-domain>/auth/callback` to its Redirect URLs.
-3. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` in `.env.local` (and in Vercel) to that project's values.
+1. Run `supabase/admin-setup.sql` in the Free NYC Supabase project's SQL Editor (superadmin read policies; without it you only see your own rows).
+2. Add `https://<your-domain>/auth/callback` (and `http://localhost:3000/auth/callback` for local dev) to that project's Redirect URLs.
+3. Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` in `.env.local` (and in Vercel) to the Free NYC project's values.
 4. `npm run dev`

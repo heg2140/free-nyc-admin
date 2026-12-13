@@ -10,7 +10,7 @@ export const dynamic = "force-dynamic";
 const PAGE_SIZE = 25;
 
 // Columns a list may be filtered on: its own columns, plus any foreign key a
-// parent resource uses to link to it (e.g. steps by humor_flavor_id).
+// parent resource uses to link to it (e.g. suggestions by generation_id).
 function filterableColumns(slug: string) {
   const resource = getResource(slug)!;
   const keys = new Set([

@@ -2,15 +2,11 @@ import Link from "next/link";
 import type { Column } from "@/lib/resources";
 
 const RELATION_ROUTES: Record<string, string> = {
-  llm_providers: "llm-providers",
-  llm_models: "llm-models",
-  humor_flavors: "prompt-chains",
-  images: "images",
   profiles: "users",
-  term_types: "",
-  humor_flavor_step_types: "",
-  llm_input_types: "",
-  llm_output_types: "",
+  generations: "searches",
+  suggestions: "suggestions",
+  prompt_chains: "prompt-chains",
+  prompt_chain_runs: "prompt-chain-runs",
 };
 
 function formatDateTime(value: string) {

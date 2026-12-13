@@ -1,7 +1,8 @@
 import Link from "next/link";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { requireSuperadmin } from "@/lib/auth";
-import { BarList, Card, ColumnChart, EmptyState, Heatmap, StatTile } from "@/components/charts";
+import { ACTIVITY_TYPES, TIMES_OF_DAY } from "@/lib/constants";
+import { BarList, Card, ColumnChart, EmptyState, Heatmap, StatTile, VoteSplit } from "@/components/charts";
 
 export const dynamic = "force-dynamic";
 
@@ -9,23 +10,36 @@ const DAYS_SHOWN = 30;
 const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 const TIME_BLOCKS = ["12–6am", "6am–12pm", "12–6pm", "6pm–12am"] as const;
 
-function headCount(supabase: SupabaseClient, table: string) {
-  return supabase.from(table).select("id", { count: "exact", head: true });
-}
+type Generation = {
+  created_at: string;
+  activity_type: string | null;
+  time_of_day: string | null;
+  max_travel_minutes: number | null;
+};
+type Suggestion = { id: number; title: string; neighborhood: string | null };
+type Vote = { suggestion_id: number; value: number };
 
-async function count(
-  supabase: SupabaseClient,
-  table: string,
-  filter?: (q: ReturnType<typeof headCount>) => ReturnType<typeof headCount>
-) {
-  let query = headCount(supabase, table);
-  if (filter) query = filter(query);
-  const { count: n } = await query;
+async function count(supabase: SupabaseClient, table: string, column = "id") {
+  const { count: n } = await supabase.from(table).select(column, { count: "exact", head: true });
   return n ?? 0;
 }
 
+// Every row of a table (Supabase returns at most 1000 rows per call).
+async function loadAll<T>(supabase: SupabaseClient, table: string, columns: string, orderBy: string) {
+  const rows: T[] = [];
+  for (let from = 0; from < 50_000; from += 1000) {
+    const { data } = await supabase
+      .from(table)
+      .select(columns)
+      .order(orderBy, { ascending: true })
+      .range(from, from + 999);
+    rows.push(...((data ?? []) as unknown as T[]));
+    if (!data || data.length < 1000) break;
+  }
+  return rows;
+}
+
 function nyParts(iso: string) {
-  const d = new Date(iso);
   const parts = Object.fromEntries(
     new Intl.DateTimeFormat("en-US", {
       timeZone: "America/New_York",
@@ -36,7 +50,7 @@ function nyParts(iso: string) {
       hour: "numeric",
       hourCycle: "h23",
     })
-      .formatToParts(d)
+      .formatToParts(new Date(iso))
       .map((p) => [p.type, p.value])
   );
   return {
@@ -50,75 +64,41 @@ function percent(part: number, whole: number) {
   return whole === 0 ? "—" : `${Math.round((part / whole) * 100)}%`;
 }
 
+function tally(values: Array<string | null>) {
+  const map = new Map<string, number>();
+  for (const v of values) {
+    const key = v?.trim();
+    if (key) map.set(key, (map.get(key) ?? 0) + 1);
+  }
+  return map;
+}
+
 export default async function StatsPage() {
   const { supabase } = await requireSuperadmin();
 
-  // The data is a snapshot, so anchor the "recent" window on the newest caption.
-  const { data: newest } = await supabase
-    .from("captions")
-    .select("created_datetime_utc")
-    .order("created_datetime_utc", { ascending: false })
-    .limit(1)
-    .maybeSingle();
-  const windowEnd = newest ? new Date(newest.created_datetime_utc) : new Date();
+  const [users, saves, generations, suggestions, votes] = await Promise.all([
+    count(supabase, "profiles"),
+    count(supabase, "saved_suggestions", "suggestion_id"),
+    loadAll<Generation>(supabase, "generations", "created_at, activity_type, time_of_day, max_travel_minutes", "created_at"),
+    loadAll<Suggestion>(supabase, "suggestions", "id, title, neighborhood", "id"),
+    loadAll<Vote>(supabase, "votes", "suggestion_id, value", "id"),
+  ]);
+
+  // Anchor the "recent" window on the newest search, so a quiet month still shows data.
+  const newest = generations.at(-1);
+  const windowEnd = newest ? new Date(newest.created_at) : new Date();
   const windowStart = new Date(windowEnd);
   windowStart.setDate(windowEnd.getDate() - (DAYS_SHOWN - 1));
   windowStart.setHours(0, 0, 0, 0);
 
-  const [
-    users,
-    captions,
-    requests,
-    responses,
-    upvotes,
-    downvotes,
-    { data: models },
-    { data: flavors },
-  ] = await Promise.all([
-    count(supabase, "profiles"),
-    count(supabase, "captions"),
-    count(supabase, "caption_requests"),
-    count(supabase, "llm_model_responses"),
-    count(supabase, "caption_votes", (q) => q.gt("vote_value", 0)),
-    count(supabase, "caption_votes", (q) => q.lt("vote_value", 0)),
-    supabase.from("llm_models").select("id, name"),
-    supabase.from("humor_flavors").select("id, slug"),
-  ]);
-
-  // Captions in the window (paged: Supabase returns at most 1000 rows per call).
-  const recent: Array<{ created_datetime_utc: string; humor_flavor_id: number | null }> = [];
-  for (let from = 0; from < 50_000; from += 1000) {
-    const { data } = await supabase
-      .from("captions")
-      .select("created_datetime_utc, humor_flavor_id")
-      .gte("created_datetime_utc", windowStart.toISOString())
-      .order("created_datetime_utc", { ascending: true })
-      .range(from, from + 999);
-    recent.push(...(data ?? []));
-    if (!data || data.length < 1000) break;
-  }
-
-  // LLM workload per model (one fast count per model).
-  const modelCounts = await Promise.all(
-    (models ?? []).map(async (m) => ({
-      label: m.name as string,
-      value: await count(supabase, "llm_model_responses", (q) => q.eq("llm_model_id", m.id)),
-    }))
-  );
-  const busiestModels = modelCounts.filter((m) => m.value > 0).sort((a, b) => b.value - a.value).slice(0, 8);
-
-  // Captions per day.
+  // Searches per day, and by weekday x time of day (New York time).
   const perDay = new Map<string, number>();
   const heat = new Map<string, number>();
-  const perFlavor = new Map<number, number>();
-  for (const c of recent) {
-    const { day, weekday, hour } = nyParts(c.created_datetime_utc);
+  for (const g of generations) {
+    const { day, weekday, hour } = nyParts(g.created_at);
     perDay.set(day, (perDay.get(day) ?? 0) + 1);
-    const block = TIME_BLOCKS[Math.floor(hour / 6)];
-    heat.set(`${weekday}|${block}`, (heat.get(`${weekday}|${block}`) ?? 0) + 1);
-    if (c.humor_flavor_id !== null) {
-      perFlavor.set(c.humor_flavor_id, (perFlavor.get(c.humor_flavor_id) ?? 0) + 1);
-    }
+    const key = `${weekday}|${TIME_BLOCKS[Math.floor(hour / 6)]}`;
+    heat.set(key, (heat.get(key) ?? 0) + 1);
   }
   const dayColumns = Array.from({ length: DAYS_SHOWN }, (_, i) => {
     const date = new Date(windowStart);
@@ -130,78 +110,144 @@ export default async function StatsPage() {
       value: perDay.get(day) ?? 0,
     };
   });
+  const searchesInWindow = dayColumns.reduce((sum, d) => sum + d.value, 0);
 
-  const flavorName = new Map((flavors ?? []).map((f) => [f.id as number, f.slug as string]));
-  const topFlavors = [...perFlavor.entries()]
+  // What people ask for. Known options keep their order; anything else follows.
+  const byActivity = tally(generations.map((g) => g.activity_type));
+  const activityRows = [...new Set([...ACTIVITY_TYPES, ...byActivity.keys()])]
+    .map((label) => ({ label, value: byActivity.get(label) ?? 0 }))
+    .map((r) => ({ ...r, tooltip: `${r.label}: ${r.value} searches (${percent(r.value, generations.length)})` }));
+
+  const byTime = tally(generations.map((g) => g.time_of_day));
+  const timeRows = [...new Set([...TIMES_OF_DAY, ...byTime.keys()])]
+    .map((label) => ({ label, value: byTime.get(label) ?? 0 }))
+    .map((r) => ({ ...r, tooltip: `${r.label}: ${r.value} searches (${percent(r.value, generations.length)})` }));
+
+  const travel = generations.map((g) => g.max_travel_minutes).filter((m): m is number => typeof m === "number");
+  const avgTravel = travel.length ? Math.round(travel.reduce((a, b) => a + b, 0) / travel.length) : null;
+
+  const topNeighborhoods = [...tally(suggestions.map((s) => s.neighborhood)).entries()]
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
-    .map(([id, value]) => ({
-      label: flavorName.get(id) ?? `#${id}`,
-      value,
-      tooltip: `${flavorName.get(id) ?? `#${id}`}: ${value} captions (${percent(value, recent.length)} of recent)`,
-    }));
+    .map(([label, value]) => ({ label, value, tooltip: `${label}: ${value} suggestions` }));
 
-  const votes = upvotes + downvotes;
+  // Votes per suggestion.
+  let upvotes = 0;
+  let downvotes = 0;
+  const tallyBySuggestion = new Map<number, { up: number; down: number }>();
+  for (const v of votes) {
+    const t = tallyBySuggestion.get(v.suggestion_id) ?? { up: 0, down: 0 };
+    if (v.value > 0) {
+      t.up++;
+      upvotes++;
+    } else if (v.value < 0) {
+      t.down++;
+      downvotes++;
+    }
+    tallyBySuggestion.set(v.suggestion_id, t);
+  }
+  const totalVotes = upvotes + downvotes;
+  const titleOf = new Map(suggestions.map((s) => [s.id, s.title]));
+  const ranked = [...tallyBySuggestion.entries()].map(([id, t]) => ({ id, ...t, score: t.up - t.down }));
+  const topRated = [...ranked].sort((a, b) => b.score - a.score || b.up - a.up).filter((r) => r.score > 0).slice(0, 6);
+  const lowestRated = [...ranked].sort((a, b) => a.score - b.score || b.down - a.down).filter((r) => r.score < 0).slice(0, 6);
+
+  const asOf = windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" });
 
   return (
     <main className="w-full px-6 py-8">
       <h1 className="text-3xl font-semibold tracking-tight text-zinc-900 dark:text-zinc-50">Stats</h1>
       <p className="mt-1 text-zinc-600 dark:text-zinc-400">
-        What the caption pipeline is producing, and how people react to it.
+        What people search Free NYC for, what Gemini suggests, and how people react.
       </p>
 
       <div className="mt-8 grid grid-cols-2 gap-4 lg:grid-cols-5">
         <StatTile label="Users" value={users.toLocaleString()} />
-        <StatTile label="AI captions" value={captions.toLocaleString()} detail={`${(captions / Math.max(1, requests)).toFixed(1)} per generation request`} />
-        <StatTile label="Generation requests" value={requests.toLocaleString()} />
-        <StatTile label="LLM responses" value={responses.toLocaleString()} detail={`${(responses / Math.max(1, requests)).toFixed(1)} model calls per request`} />
-        <StatTile label="Votes" value={votes.toLocaleString()} detail={`${percent(upvotes, votes)} upvotes`} />
+        <StatTile
+          label="Searches"
+          value={generations.length.toLocaleString()}
+          detail={avgTravel === null ? undefined : `Avg. max travel ${avgTravel} min`}
+        />
+        <StatTile
+          label="Suggestions"
+          value={suggestions.length.toLocaleString()}
+          detail={`${(suggestions.length / Math.max(1, generations.length)).toFixed(1)} per search`}
+        />
+        <StatTile label="Votes" value={totalVotes.toLocaleString()} detail={`${percent(upvotes, totalVotes)} upvotes`} />
+        <StatTile label="Saves" value={saves.toLocaleString()} detail={`${percent(saves, suggestions.length)} of suggestions`} />
       </div>
 
       <div className="mt-4 grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Card
-          title="Captions generated per day"
-          subtitle={`${DAYS_SHOWN} days ending ${windowEnd.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric", timeZone: "America/New_York" })} (the newest caption)`}
+          title="Searches per day"
+          subtitle={`${DAYS_SHOWN} days ending ${asOf} (the newest search)`}
           className="xl:col-span-2"
         >
-          {recent.length ? <ColumnChart columns={dayColumns} /> : <EmptyState>No captions in this window.</EmptyState>}
+          {searchesInWindow ? <ColumnChart columns={dayColumns} /> : <EmptyState>No searches in this window.</EmptyState>}
         </Card>
 
-        <Card title="When captions get made" subtitle="Recent captions by weekday and time of day (New York time)">
-          {recent.length ? (
-            <Heatmap rows={WEEKDAYS} columns={TIME_BLOCKS} values={(r, c) => heat.get(`${r}|${c}`) ?? 0} unit="captions" />
+        <Card title="What people look for" subtitle="All searches by activity type">
+          {generations.length ? <BarList rows={activityRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        </Card>
+
+        <Card title="When they want to go" subtitle="All searches by time of day requested">
+          {generations.length ? <BarList rows={timeRows} /> : <EmptyState>No searches yet.</EmptyState>}
+        </Card>
+
+        <Card title="When people search" subtitle="All searches by weekday and time (New York time)">
+          {generations.length ? (
+            <Heatmap rows={WEEKDAYS} columns={TIME_BLOCKS} values={(r, c) => heat.get(`${r}|${c}`) ?? 0} unit="searches" />
           ) : (
-            <EmptyState>No captions in this window.</EmptyState>
+            <EmptyState>No searches yet.</EmptyState>
           )}
         </Card>
 
-        <Card title="Busiest prompt chains" subtitle="Share of recent captions by humor flavor">
-          {topFlavors.length ? <BarList rows={topFlavors} /> : <EmptyState>No captions in this window.</EmptyState>}
+        <Card title="Most suggested neighborhoods" subtitle="Top 8 across all suggestions">
+          {topNeighborhoods.length ? <BarList rows={topNeighborhoods} /> : <EmptyState>No suggestions yet.</EmptyState>}
         </Card>
 
-        <Card title="LLM workload by model" subtitle="All-time responses per model">
-          {busiestModels.length ? <BarList rows={busiestModels} /> : <EmptyState>No LLM responses yet.</EmptyState>}
-        </Card>
-
-        <Card title="How people vote" subtitle="All caption votes">
-          {votes ? (
-            <BarList
-              rows={[
-                { label: "▲ Upvotes", value: upvotes, tooltip: `${upvotes.toLocaleString()} upvotes (${percent(upvotes, votes)})` },
-                { label: "▼ Downvotes", value: downvotes, tooltip: `${downvotes.toLocaleString()} downvotes (${percent(downvotes, votes)})` },
-              ]}
-            />
-          ) : (
-            <EmptyState>No votes yet.</EmptyState>
-          )}
-        </Card>
+        <VoteTable title="Best-rated suggestions" subtitle="Highest net score (upvotes − downvotes)" rows={topRated} titleOf={titleOf} empty="No upvoted suggestions yet." />
+        <VoteTable title="Worst-rated suggestions" subtitle="Lowest net score: candidates to fix or remove" rows={lowestRated} titleOf={titleOf} empty="No downvoted suggestions yet." />
       </div>
 
       <p className="mt-6 text-xs text-zinc-500 dark:text-zinc-400">
         Browse the underlying rows from the sidebar, for example{" "}
-        <Link href="/captions" className="underline">AI generated captions</Link> or{" "}
-        <Link href="/llm-responses" className="underline">LLM responses</Link>.
+        <Link href="/searches" className="underline">Searches</Link> or{" "}
+        <Link href="/suggestions" className="underline">Suggestions</Link>.
       </p>
     </main>
+  );
+}
+
+function VoteTable({
+  title,
+  subtitle,
+  rows,
+  titleOf,
+  empty,
+}: {
+  title: string;
+  subtitle: string;
+  rows: Array<{ id: number; up: number; down: number; score: number }>;
+  titleOf: Map<number, string>;
+  empty: string;
+}) {
+  return (
+    <Card title={title} subtitle={subtitle}>
+      {rows.length ? (
+        <ul className="flex flex-col divide-y divide-black/[.06] dark:divide-white/[.08]">
+          {rows.map((r) => (
+            <li key={r.id} className="flex items-center justify-between gap-4 py-2">
+              <Link href={`/suggestions/${r.id}`} className="truncate text-sm text-zinc-800 underline decoration-zinc-300 underline-offset-2 dark:text-zinc-200 dark:decoration-zinc-600">
+                {titleOf.get(r.id) ?? `Suggestion #${r.id}`}
+              </Link>
+              <VoteSplit up={r.up} down={r.down} />
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <EmptyState>{empty}</EmptyState>
+      )}
+    </Card>
   );
 }

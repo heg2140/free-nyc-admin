@@ -16,8 +16,8 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "Humor Project Admin",
-  description: "Admin area for the Humor Project database",
+  title: "Free NYC Admin",
+  description: "Admin area for the Free NYC database",
   robots: { index: false, follow: false },
 };
 
