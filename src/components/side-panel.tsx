@@ -47,17 +47,21 @@ export function SidePanel({ title, children }: { title: string; children: ReactN
         tabIndex={-1}
         className="relative flex h-full w-full max-w-2xl flex-col overflow-y-auto bg-zinc-50 shadow-2xl outline-none animate-[slide-in_200ms_ease-out] dark:bg-zinc-950"
       >
-        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-black/[.08] bg-white/90 px-5 py-2.5 backdrop-blur dark:border-white/[.1] dark:bg-zinc-950/90">
+        <div className="sticky top-0 z-10 flex items-center justify-between gap-3 border-b border-black/[.08] bg-white/90 px-5 py-3 backdrop-blur dark:border-white/[.1] dark:bg-zinc-950/90">
           <a
             href={pathname}
-            className="text-xs text-zinc-500 underline underline-offset-2 hover:text-zinc-800 dark:text-zinc-400 dark:hover:text-zinc-200"
+            className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3.5 py-1.5 text-sm font-medium text-white hover:bg-zinc-700 dark:bg-zinc-100 dark:text-zinc-900 dark:hover:bg-zinc-300"
           >
             Open full page
+            <svg aria-hidden="true" viewBox="0 0 16 16" className="h-3.5 w-3.5" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M6 3H3.5A1.5 1.5 0 0 0 2 4.5v8A1.5 1.5 0 0 0 3.5 14h8a1.5 1.5 0 0 0 1.5-1.5V10" />
+              <path d="M9 2h5v5M14 2 7.5 8.5" />
+            </svg>
           </a>
           <button
             type="button"
             onClick={() => router.back()}
-            className="rounded-full border border-black/[.08] px-3 py-1 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[.145] dark:text-zinc-300 dark:hover:bg-zinc-800"
+            className="rounded-full border border-black/[.08] px-3.5 py-1.5 text-sm font-medium text-zinc-700 hover:bg-zinc-100 dark:border-white/[.145] dark:text-zinc-300 dark:hover:bg-zinc-800"
           >
             Close <span className="text-xs text-zinc-400">Esc</span>
           </button>
