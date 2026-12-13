@@ -171,6 +171,14 @@ begin
     end loop;
   end loop;
 
+  -- 4. A last sign-in shortly before each demo user's most recent search.
+  update auth.users u
+  set last_sign_in_at = coalesce(
+    (select max(g.created_at) from public.generations g where g.user_id = u.id),
+    now() - interval '3 days'
+  ) - make_interval(mins => 2 + floor(random() * 20)::int)
+  where u.id = any(users);
+
   drop table demo_places;
   drop table demo_starts;
 end;
