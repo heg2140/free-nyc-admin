@@ -231,13 +231,15 @@ export function VoteSplit({ up, down }: { up: number; down: number }) {
     return <span className="text-xs text-zinc-500 dark:text-zinc-400">No votes</span>;
   }
   return (
-    <span className="flex items-center gap-2">
-      <span className="flex h-2.5 w-24 gap-[2px] overflow-hidden rounded-[4px]">
+    <span className="flex shrink-0 items-center gap-2">
+      <span className="flex h-2.5 w-24 shrink-0 gap-[2px] overflow-hidden rounded-[4px]">
         {up > 0 && <span style={{ flex: up, background: "var(--viz-up)" }} />}
         {down > 0 && <span style={{ flex: down, background: "var(--viz-down)" }} />}
       </span>
-      <span className="text-xs text-zinc-600 tabular-nums dark:text-zinc-400">
-        ▲{up} ▼{down}
+      {/* Counts always stacked, so every row looks the same however wide the numbers. */}
+      <span className="flex flex-col text-xs leading-tight whitespace-nowrap text-zinc-600 tabular-nums dark:text-zinc-400">
+        <span>▲{up}</span>
+        <span>▼{down}</span>
       </span>
     </span>
   );
